@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      1.6.2
+// @version      1.7.1
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -38,7 +38,7 @@
 
   try {
 
-  const DEF = { apiKey: '', model: 'gemini-3.8-flash', count: 3, descLen: 900, profLen: 500, want: '', fabX: -1, fabY: -1, fabHidden: false,
+  const DEF = { apiKey: '', model: 'gemini-3.8-flash', count: 3, descLen: 900, profLen: 500, want: '', details: '[]', fabX: -1, fabY: -1, fabHidden: false,
     fixed: '캐릭터는 원래 설정의 본성·가치관·말투를 지키되, 감정과 태도는 사건과 관계에 따라 스스로 변해간다. 변화는 계기가 있을 때 이전 태도에서 이어지게 일어난다. 캐릭터는 자기 목적과 욕망에 따라 먼저 행동하고 상황을 움직이며, 같은 반응을 반복하지 않는다.' };
   const get = (k) => GM_getValue(k, DEF[k]);
   const set = (k, v) => GM_setValue(k, v);
@@ -143,15 +143,52 @@
     status.className = isErr ? 'err' : '';
   }
 
+  function cleanText(t) {
+    return (t || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function pageTitle() {
+    return (document.title || '').replace(/\s*[|\-–·]\s*크랙.*$/, '').trim();
+  }
+  function isDetail() { return /^\/detail/.test(location.pathname); }
+
+  // 작품 소개 화면에 들어오면 설명을 기억해 둠 (최근 30개)
+  function saveDetail() {
+    if (!isDetail()) return;
+    const main = document.querySelector('main') || document.body;
+    const text = cleanText(main.innerText).slice(0, 15000);
+    if (text.length < 50) return;
+    const title = pageTitle() || text.split('\n')[0].slice(0, 60);
+    let list = [];
+    try { list = JSON.parse(get('details') || '[]'); } catch (e) { list = []; }
+    list = list.filter((d) => d.url !== location.pathname && d.title !== title);
+    list.unshift({ url: location.pathname, title, text, t: Date.now() });
+    set('details', JSON.stringify(list.slice(0, 30)));
+  }
+  function findSavedDetail() {
+    let list = [];
+    try { list = JSON.parse(get('details') || '[]'); } catch (e) { return null; }
+    if (!list.length) return null;
+    const hay = (pageTitle() + '\n' + cleanText((document.querySelector('main') || document.body).innerText).slice(0, 600));
+    const key = (t) => (t || '').replace(/\s+/g, '').slice(0, 12);
+    const flat = hay.replace(/\s+/g, '');
+    return list.find((d) => key(d.title) && flat.includes(key(d.title))) || null;
+  }
+
   function grabPage() {
     const sel = String(window.getSelection ? window.getSelection() : '').trim();
-    if (sel.length > 20) return sel.slice(0, 15000);
+    if (sel.length > 20) return { text: sel.slice(0, 15000), note: '선택한 부분을 가져왔어요.' };
+    if (isDetail()) {
+      saveDetail();
+      const main = document.querySelector('main') || document.body;
+      return { text: cleanText(main.innerText).slice(0, 15000), note: '작품 소개 화면에서 가져왔어요.' };
+    }
+    const d = findSavedDetail();
+    if (d) return { text: d.text, note: `저장해 둔 소개 설명을 불러왔어요: ${d.title}` };
     const main = document.querySelector('main') || document.body;
-    const text = (main.innerText || '')
-      .replace(/[ \t]+/g, ' ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-    return text.slice(0, 15000);
+    return {
+      text: cleanText(main.innerText).slice(0, 15000),
+      note: '이 작품의 소개 설명이 아직 저장 안 됐어요. 작품 소개 화면을 한 번 열었다 오면 그 설명을 쓰게 돼요.',
+    };
   }
 
   function loadSettings() {
@@ -213,7 +250,7 @@
 
   function openPanel() {
     loadSettings();
-    if (!src.value.trim()) src.value = grabPage();
+    if (!src.value.trim() || src.dataset.page !== location.pathname) { const g = grabPage(); src.value = g.text; src.dataset.page = location.pathname; setStatus(g.note); }
     want.value = get('want');
     if (!get('apiKey')) {
       $('settings').hidden = false;
@@ -243,6 +280,13 @@
     });
     return out;
   }
+  function nearInput(el) {
+    let n = el;
+    for (let i = 0; i < 5 && n; i++, n = n.parentElement) {
+      if (n.querySelector && n.querySelector('textarea, [contenteditable="true"], input[type="text"]')) return true;
+    }
+    return false;
+  }
   function findRow(zone) {
     const byParent = new Map();
     iconCands(zone).forEach((e) => {
@@ -252,6 +296,7 @@
     let best = null;
     byParent.forEach((list, par) => {
       if (list.length < 2) return;
+      if (zone === 'bottom' && !nearInput(par)) return;
       const top = Math.min(...list.map((x) => x.getBoundingClientRect().top));
       const better = zone === 'top' ? (!best || top > best.top) : (!best || top > best.top);
       if (better) best = { par, list, top };
@@ -292,11 +337,9 @@
   }
   const failed = { top: false, bottom: false };
   function ensureTopBtn() {
-    if (document.getElementById('crp-top')) { return; }
-    for (const z of ['top', 'bottom']) {
-      if (failed[z]) continue;
-      if (tryZone(z)) { return; }
-    }
+    saveDetail();
+    const docked = document.getElementById('crp-top') || tryZone('bottom');
+    fab.hidden = docked ? true : !!get('fabHidden');
   }
   let tmr = null;
   new MutationObserver(() => {
@@ -307,7 +350,7 @@
   $('close').addEventListener('click', () => { ov.hidden = true; });
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.hidden = true; });
   $('gear').addEventListener('click', () => { loadSettings(); $('settings').hidden = !$('settings').hidden; });
-  $('grab').addEventListener('click', () => { src.value = grabPage(); setStatus('화면 내용을 다시 가져왔어요.'); });
+  $('grab').addEventListener('click', () => { const g = grabPage(); src.value = g.text; setStatus(g.note); });
 
   $('save').addEventListener('click', () => {
     set('apiKey', $('key').value.trim());
