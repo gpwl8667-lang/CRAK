@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      1.7.1
+// @version      1.8.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -32,8 +32,6 @@
   let api = null;
   try {
     GM_registerMenuCommand('🎭 페르소나 추천 열기', () => { if (api) api.open(); else showErr('아직 준비가 안 됐어요. 새로고침해 주세요.'); });
-    GM_registerMenuCommand('🎭 떠 있는 버튼 숨기기/보이기', () => { if (api) api.toggleFab(); });
-    GM_registerMenuCommand('🎭 버튼 위치 초기화', () => { if (api) api.resetFab(); });
   } catch (e) { /* 메뉴 미지원 */ }
 
   try {
@@ -58,7 +56,7 @@
     background: #2a2a2e; color: #fff; font-size: 16px; opacity: .45;
     touch-action: none; user-select: none; -webkit-user-select: none;
   }
-  #fab.drag { opacity: .9; }
+  #fab, #fab.drag { display: none !important; }
   #fab[hidden] { display: none; }
   #ov {
     position: fixed; inset: 0; z-index: 2147483647; background: rgba(0,0,0,.55);
@@ -282,7 +280,7 @@
   }
   function nearInput(el) {
     let n = el;
-    for (let i = 0; i < 5 && n; i++, n = n.parentElement) {
+    for (let i = 0; i < 8 && n; i++, n = n.parentElement) {
       if (n.querySelector && n.querySelector('textarea, [contenteditable="true"], input[type="text"]')) return true;
     }
     return false;
@@ -296,10 +294,11 @@
     let best = null;
     byParent.forEach((list, par) => {
       if (list.length < 2) return;
-      if (zone === 'bottom' && !nearInput(par)) return;
+      const inp = zone === 'bottom' ? nearInput(par) : true;
+      if (best && best.inp && !inp) return;
       const top = Math.min(...list.map((x) => x.getBoundingClientRect().top));
       const better = zone === 'top' ? (!best || top > best.top) : (!best || top > best.top);
-      if (better) best = { par, list, top };
+      if ((best && !best.inp && inp) || better) best = { par, list, top, inp };
     });
     return best;
   }
