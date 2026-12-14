@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.1.0
+// @version      2.2.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -130,8 +130,9 @@
       <textarea id="fixed" rows="4"></textarea>
       <button id="save">설정 저장</button>
     </section>
-    <label>캐릭터·스토리 정보 <button id="grab" class="mini">화면에서 다시 가져오기</button></label>
+    <div id="srcbox"><label>캐릭터·스토리 정보 <button id="grab" class="mini">화면에서 다시 가져오기</button></label>
     <textarea id="src" rows="7" placeholder="캐릭터 소개 화면에서 열면 자동으로 채워져요. 원하는 부분만 길게 눌러 선택한 뒤 열어도 돼요."></textarea>
+    </div>
     <div id="p-per">
     <label>내 페르소나 초안 (키워드로 대충)</label>
     <textarea id="want" rows="3" placeholder="예: 긴 흑발에 금안, 작고 말랑한 체구, 사랑스러운 성격, 25살. 할 말 다 함, 겁 없음"></textarea>
@@ -150,6 +151,8 @@
       <div id="hout"></div>
     </div>
     <div id="p-next" hidden>
+      <label>읽어온 최근 대화 <button id="nreload" class="mini">다시 가져오기</button></label>
+      <textarea id="nchat" rows="6" placeholder="채팅방 화면에서 최근 대화를 자동으로 가져와요. 맨 아래까지 스크롤한 뒤 다시 가져오기를 눌러요."></textarea>
       <div class="row">
         <label>내 캐릭터 이름<input id="nme" placeholder="예: 리리"></label>
       </div>
@@ -626,7 +629,8 @@
     $('p-per').hidden = which !== 'per';
     $('p-help').hidden = which !== 'help';
     $('p-next').hidden = which !== 'next';
-    if (which === 'next') $('nme').value = get('me') || '';
+    $('srcbox').hidden = which === 'next';
+    if (which === 'next') { $('nme').value = get('me') || ''; $('nchat').value = recentChat(); }
     setStatus('');
   }
   $('t-per').addEventListener('click', () => showTab('per'));
@@ -685,7 +689,7 @@
       `각 항목: title(짧게), desc(어떤 전개고 왜 재밌는지 2문장), text(그 방향으로 유도하는 ${me}의 다음 입력, 150~300자, 상대 캐릭터 대사 없이).`,
       'JSON으로만: {"options":[{"title":"","desc":"","text":""}]}',
     ];
-    return [...common, '', ...task, '', story ? '[작품 정보]\n' + story.slice(0, 3000) + '\n' : '', '[최근 대화]', recentChat()].join('\n');
+    return [...common, '', ...task, '', story ? '[작품 정보]\n' + story.slice(0, 3000) + '\n' : '', '[최근 대화]', ($('nchat').value.trim() || recentChat())].join('\n');
   }
   async function runNext(kind, btn) {
     if (!get('apiKey')) { $('settings').hidden = false; return setStatus('⚙ 설정에 API 키를 먼저 넣어 주세요.', true); }
@@ -723,6 +727,7 @@
       btn.disabled = false;
     }
   }
+  $('nreload').addEventListener('click', () => { $('nchat').value = recentChat(); setStatus('최근 대화를 다시 가져왔어요.'); });
   $('ngo1').addEventListener('click', () => runNext('line', $('ngo1')));
   $('ngo2').addEventListener('click', () => runNext('dir', $('ngo2')));
   $('hgo').addEventListener('click', async () => {
