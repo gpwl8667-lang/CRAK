@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.2.0
+// @version      2.3.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -36,8 +36,13 @@
 
   try {
 
-  const DEF = { apiKey: '', model: 'gemini-3.8-flash', count: 3, descLen: 900, profLen: 500, want: '', details: '[]', fabX: -1, fabY: -1, fabHidden: false,
-    fixed: '캐릭터는 원래 설정의 본성·가치관·말투를 지키되, 감정과 태도는 사건과 관계에 따라 스스로 변해간다. 변화는 계기가 있을 때 이전 태도에서 이어지게 일어난다. 캐릭터는 자기 목적과 욕망에 따라 먼저 행동하고 상황을 움직이며, 같은 반응을 반복하지 않는다.' };
+  const DEF = { apiKey: '', model: 'gemini-3.8-flash', count: 3, descLen: 500, profLen: 500, want: '', details: '[]', fabX: -1, fabY: -1, fabHidden: false,
+    fixed: '[유지:本性·가치관·말투固定/감정·태도=사건·관계따라변화(계기有時이전태도서연속)/목적·욕망따라先행동·상황주도/반응반복禁]' };
+  // 예전 기본값을 쓰던 사람은 새 기본값(500자·압축 문구)으로 옮김
+  try {
+    if (GM_getValue('descLen', 500) === 900) GM_setValue('descLen', 500);
+    if (GM_getValue('fixed', '') === '캐릭터는 원래 설정의 본성·가치관·말투를 지키되, 감정과 태도는 사건과 관계에 따라 스스로 변해간다. 변화는 계기가 있을 때 이전 태도에서 이어지게 일어난다. 캐릭터는 자기 목적과 욕망에 따라 먼저 행동하고 상황을 움직이며, 같은 반응을 반복하지 않는다.') GM_setValue('fixed', '[유지:本性·가치관·말투固定/감정·태도=사건·관계따라변화(계기有時이전태도서연속)/목적·욕망따라先행동·상황주도/반응반복禁]');
+  } catch (e) { /* ignore */ }
   const get = (k) => GM_getValue(k, DEF[k]);
   const set = (k, v) => GM_setValue(k, v);
 
@@ -121,7 +126,7 @@
       <input id="model" placeholder="gemini-3.8-flash">
       <div class="row">
         <label>추천 개수<input id="count" type="number" min="1" max="6"></label>
-        <label>유노용 글자 수<input id="len" type="number" min="200" max="2000"></label>
+        <label>유노용 글자 수 (무료 500)<input id="len" type="number" min="200" max="2000"></label>
       </div>
       <div class="row">
         <label>대화 프로필 글자 수<input id="plen" type="number" min="100" max="2000"></label>
@@ -414,8 +419,8 @@
     const pl = get('profLen');
     return [
       '- detail은 상세 설정집. 아래 항목을 줄바꿈으로 나눠 구체적으로 쓸 것: 본명/애칭(가명이 있으면 가명), 출신, 나이, 외모·체형, 배경 경위, 상대 캐릭터와의 관계, 내면(동기·자존심·약점), 말투·습관.',
-      `- profile은 크랙 대화 프로필 설명 칸에 넣을 글. 공백 포함 ${pl}자 이내. 나이, 외모·체형, 성격, 말투·습관 위주로 쓸 것. 이름은 name에만 넣고 profile에는 반복하지 말 것.`,
-      `- usernote는 크랙 유저노트에 넣을 글. 공백 포함 ${lo}~${len}자. profile에 쓴 외모·성격은 반복하지 말고, 신분·출신, 배경 경위, 숨긴 비밀이나 목적, 상대 캐릭터와의 관계 위주로 "항목: 내용" 형식의 짧은 줄로 쓸 것.`,
+      `- profile은 크랙 대화 프로필 설명 칸에 넣을 글. 공백 포함 ${pl}자 이내. 나이, 외모·체형, 성격, 말투·습관 위주. 이름은 name에만 넣고 profile에는 반복하지 말 것. 압축: 조사·서술어 삭제, 기호(_ · / +)로 연결, 한자 치환(時·有·無·禁 등), 의미 유지.`,
+      `- usernote는 크랙 유저노트에 넣을 초압축본. 공백 포함 ${len}자 이내(넘으면 실패). profile에 쓴 외모·성격은 반복하지 말고, 신분·출신, 배경 경위, 숨긴 비밀이나 목적, 상대 캐릭터와의 관계 위주. [항목:...] 대괄호 묶음으로. ${COMP}`,
       '',
       'JSON으로만 답해. 형식:',
       '{"personas":[{"name":"대화 프로필 이름","concept":"한 줄 컨셉","hook":"첫 장면 훅","detail":"상세 설정","profile":"대화 프로필 설명","usernote":"유저노트용"}]}',
@@ -549,7 +554,7 @@
     bp.addEventListener('click', () => copy(prof, bp));
     pb.appendChild(bn); pb.appendChild(bp);
     card.appendChild(pb);
-    card.appendChild(el('div', 'k', `유저노트용 (${note.length}자)`));
+    card.appendChild(el('div', 'k', `유저노트용 (${note.length}자${note.length > get('descLen') ? ' ⚠ 한도 넘음, 수정 요청으로 줄여요' : ''})`));
     card.appendChild(el('div', 'desc', note));
     const btns = el('div', 'btns');
     const b1 = el('button', null, '상세 복사');
@@ -629,7 +634,7 @@
     $('p-per').hidden = which !== 'per';
     $('p-help').hidden = which !== 'help';
     $('p-next').hidden = which !== 'next';
-    $('srcbox').hidden = which === 'next';
+    $('srcbox').hidden = which !== 'per';
     if (which === 'next') { $('nme').value = get('me') || ''; $('nchat').value = recentChat(); }
     setStatus('');
   }
