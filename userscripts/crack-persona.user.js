@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.3.0
+// @version      2.4.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -135,7 +135,7 @@
       <textarea id="fixed" rows="4"></textarea>
       <button id="save">설정 저장</button>
     </section>
-    <div id="srcbox"><label>캐릭터·스토리 정보 <button id="grab" class="mini">화면에서 다시 가져오기</button></label>
+    <div id="srcbox"><label>캐릭터·스토리 정보 <button id="grab" class="mini">화면에서 다시 가져오기</button> <span style="white-space:nowrap"><input id="withc" type="checkbox" style="width:auto;vertical-align:middle"> 댓글 포함</span></label>
     <textarea id="src" rows="7" placeholder="캐릭터 소개 화면에서 열면 자동으로 채워져요. 원하는 부분만 길게 눌러 선택한 뒤 열어도 돼요."></textarea>
     </div>
     <div id="p-per">
@@ -187,6 +187,17 @@
   function pageTitle() {
     return (document.title || '').replace(/\s*[|\-–·]\s*크랙.*$/, '').trim();
   }
+  function stripComments(t) {
+    if (get('withComments')) return t;
+    const lines = t.split('\n');
+    for (let i = 5; i < lines.length; i++) {
+      if (/^\s*(댓글|코멘트)(\s*[\d,.]+[KkMm만천]?)?\s*$/.test(lines[i])) {
+        const body = lines.slice(0, i).join('\n').trim();
+        if (body.length >= 200) return body;
+      }
+    }
+    return t;
+  }
   function isDetail() { return /^\/detail/.test(location.pathname); }
 
   // 작품 소개 화면에 들어오면 설명을 기억해 둠 (최근 30개)
@@ -218,10 +229,10 @@
     if (isDetail()) {
       saveDetail();
       const main = document.querySelector('main') || document.body;
-      return { text: cleanText(main.innerText).slice(0, 15000), note: '작품 소개 화면에서 가져왔어요.' };
+      return { text: stripComments(cleanText(main.innerText)).slice(0, 15000), note: '작품 소개 화면에서 가져왔어요.' };
     }
     const d = findSavedDetail();
-    if (d) return { text: d.text, note: `저장해 둔 소개 설명을 불러왔어요: ${d.title}` };
+    if (d) return { text: stripComments(d.text), note: `저장해 둔 소개 설명을 불러왔어요: ${d.title}` };
     const main = document.querySelector('main') || document.body;
     return {
       text: cleanText(main.innerText).slice(0, 15000),
@@ -389,6 +400,8 @@
   $('close').addEventListener('click', () => { ov.hidden = true; });
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.hidden = true; });
   $('gear').addEventListener('click', () => { loadSettings(); $('settings').hidden = !$('settings').hidden; });
+  $('withc').checked = !!get('withComments');
+  $('withc').addEventListener('change', () => { set('withComments', $('withc').checked); const g = grabPage(); src.value = g.text; setStatus($('withc').checked ? '댓글까지 포함해서 다시 가져왔어요.' : '댓글을 빼고 다시 가져왔어요.'); });
   $('grab').addEventListener('click', () => { const g = grabPage(); src.value = g.text; setStatus(g.note); });
 
   $('save').addEventListener('click', () => {
@@ -420,7 +433,7 @@
     return [
       '- detail은 상세 설정집. 아래 항목을 줄바꿈으로 나눠 구체적으로 쓸 것: 본명/애칭(가명이 있으면 가명), 출신, 나이, 외모·체형, 배경 경위, 상대 캐릭터와의 관계, 내면(동기·자존심·약점), 말투·습관.',
       `- profile은 크랙 대화 프로필 설명 칸에 넣을 글. 공백 포함 ${pl}자 이내. 나이, 외모·체형, 성격, 말투·습관 위주. 이름은 name에만 넣고 profile에는 반복하지 말 것. 압축: 조사·서술어 삭제, 기호(_ · / +)로 연결, 한자 치환(時·有·無·禁 등), 의미 유지.`,
-      `- usernote는 크랙 유저노트에 넣을 초압축본. 공백 포함 ${len}자 이내(넘으면 실패). profile에 쓴 외모·성격은 반복하지 말고, 신분·출신, 배경 경위, 숨긴 비밀이나 목적, 상대 캐릭터와의 관계 위주. [항목:...] 대괄호 묶음으로. ${COMP}`,
+      `- usernote는 크랙 유저노트에 넣을 초압축본. 공백 포함 ${len}자 이내(넘으면 실패). profile에 쓴 외모·성격은 반복하지 말고, 비설(남들이 모르는 비밀 설정), 신분·출신, 배경 경위, 숨긴 목적, 상대 캐릭터와의 관계 위주. [항목:...] 대괄호 묶음으로. ${COMP}`,
       '',
       'JSON으로만 답해. 형식:',
       '{"personas":[{"name":"대화 프로필 이름","concept":"한 줄 컨셉","hook":"첫 장면 훅","detail":"상세 설정","profile":"대화 프로필 설명","usernote":"유저노트용"}]}',
@@ -677,7 +690,7 @@
   function buildNext(kind) {
     const me = $('nme').value.trim() || '유저 캐릭터';
     const want = $('nwant').value.trim();
-    const story = (findSavedDetail() || {}).text || '';
+    const story = stripComments((findSavedDetail() || {}).text || '');
     const common = [
       `유저가 연기하는 캐릭터 이름: ${me}`,
       '아래 [최근 대화]는 크랙 채팅 화면에서 가져온 글이라 유저와 상대 캐릭터의 메시지, 상황창(INFO)이 섞여 있어. 흐름을 파악해서 써.',
