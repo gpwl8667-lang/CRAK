@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.4.0
+// @version      2.5.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -36,7 +36,7 @@
 
   try {
 
-  const DEF = { apiKey: '', model: 'gemini-3.8-flash', count: 3, descLen: 500, profLen: 500, want: '', details: '[]', fabX: -1, fabY: -1, fabHidden: false,
+  const DEF = { apiKey: '', model: 'gemini-3.8-flash', count: 3, descLen: 500, profLen: 500, want: '', priceIn: '', priceOut: '', krw: 1350, usage: '{}', details: '[]', fabX: -1, fabY: -1, fabHidden: false,
     fixed: '[유지:本性·가치관·말투固定/감정·태도=사건·관계따라변화(계기有時이전태도서연속)/목적·욕망따라先행동·상황주도/반응반복禁]' };
   // 예전 기본값을 쓰던 사람은 새 기본값(500자·압축 문구)으로 옮김
   try {
@@ -131,6 +131,14 @@
       <div class="row">
         <label>대화 프로필 글자 수<input id="plen" type="number" min="100" max="2000"></label>
       </div>
+      <div class="row">
+        <label>입력 단가 $/1M (비우면 자동)<input id="pin" placeholder="자동"></label>
+        <label>출력 단가 $/1M<input id="pout" placeholder="자동"></label>
+      </div>
+      <div class="row"><label>환율 ₩/$<input id="krw" type="number" placeholder="1350"></label></div>
+      <label>사용량 (이 확프에서 쓴 것만, 예상치)</label>
+      <div id="usage" class="desc" style="white-space:pre-wrap;font-size:13px"></div>
+      <button id="ureset" class="mini" style="margin-top:6px">사용량 기록 지우기</button>
       <label>유노 고정 문구 (유노용 맨 끝에 항상 붙음, 비우면 안 붙음)</label>
       <textarea id="fixed" rows="4"></textarea>
       <button id="save">설정 저장</button>
@@ -247,6 +255,10 @@
     $('len').value = get('descLen');
     $('fixed').value = get('fixed');
     $('plen').value = get('profLen');
+    $('pin').value = get('priceIn') || '';
+    $('pout').value = get('priceOut') || '';
+    $('krw').value = get('krw') || 1350;
+    $('usage').textContent = usageSummary() + `\n현재 단가: 입력 $${curPrice()[0]} / 출력 $${curPrice()[1]} (100만 토큰당)`;
   }
 
   const fab = $('fab');
@@ -404,12 +416,16 @@
   $('withc').addEventListener('change', () => { set('withComments', $('withc').checked); const g = grabPage(); src.value = g.text; setStatus($('withc').checked ? '댓글까지 포함해서 다시 가져왔어요.' : '댓글을 빼고 다시 가져왔어요.'); });
   $('grab').addEventListener('click', () => { const g = grabPage(); src.value = g.text; setStatus(g.note); });
 
+  $('ureset').addEventListener('click', () => { set('usage', '{}'); $('usage').textContent = usageSummary(); });
   $('save').addEventListener('click', () => {
     set('apiKey', $('key').value.trim());
     set('model', $('model').value.trim() || DEF.model);
     set('count', Math.min(6, Math.max(1, parseInt($('count').value, 10) || DEF.count)));
     set('descLen', Math.min(2000, Math.max(200, parseInt($('len').value, 10) || DEF.descLen)));
     set('fixed', $('fixed').value.trim());
+    set('priceIn', $('pin').value.trim());
+    set('priceOut', $('pout').value.trim());
+    set('krw', parseFloat($('krw').value) || 1350);
     set('profLen', Math.min(2000, Math.max(100, parseInt($('plen').value, 10) || DEF.profLen)));
     $('settings').hidden = true;
     setStatus('설정을 저장했어요.');
@@ -486,6 +502,48 @@
       '[캐릭터·스토리 정보]',
       info,
     ].join('\n');
+  }
+
+  // ---- 사용량·비용 계산 ----
+  function priceFor(model) {
+    const m = (model || '').toLowerCase();
+    const after2027 = new Date() >= new Date(2027, 0, 1);
+    if (/flash-lite/.test(m)) return null;
+    if (/gemini-3\.(6|7|8)-flash/.test(m)) return after2027 ? [1.5, 7.5] : [0.75, 3.75];
+    if (/gemini-4-argon/.test(m)) return [4, 20];
+    return null;
+  }
+  function curPrice() {
+    const auto = priceFor(get('model'));
+    const pin = parseFloat(get('priceIn')), pout = parseFloat(get('priceOut'));
+    if (pin > 0 && pout > 0) return [pin, pout];
+    return auto || [0.75, 3.75];
+  }
+  function costLine(data) {
+    const u = (data && data.usageMetadata) || {};
+    const tin = u.promptTokenCount || 0;
+    const tout = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
+    const [pi, po] = curPrice();
+    const usd = (tin * pi + tout * po) / 1e6;
+    const rate = parseFloat(get('krw')) || 1350;
+    const now = new Date();
+    const mk = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    let st = {};
+    try { st = JSON.parse(get('usage') || '{}'); } catch (e) { st = {}; }
+    const mon = st[mk] || { calls: 0, tin: 0, tout: 0, usd: 0 };
+    mon.calls += 1; mon.tin += tin; mon.tout += tout; mon.usd += usd;
+    st[mk] = mon;
+    set('usage', JSON.stringify(st));
+    const won = (x) => '₩' + Math.round(x * rate).toLocaleString();
+    return `입력 ${tin.toLocaleString()} · 출력 ${tout.toLocaleString()} 토큰 · 이번 ${won(usd)} · 이번 달 ${won(mon.usd)} (${mon.calls}회)`;
+  }
+  function usageSummary() {
+    let st = {};
+    try { st = JSON.parse(get('usage') || '{}'); } catch (e) { st = {}; }
+    const rate = parseFloat(get('krw')) || 1350;
+    const keys = Object.keys(st).sort().reverse().slice(0, 3);
+    if (!keys.length) return '아직 사용 기록이 없어요.';
+    return keys.map((k) => `${k}: ${st[k].calls}회 · ₩${Math.round(st[k].usd * rate).toLocaleString()} (입력 ${st[k].tin.toLocaleString()} / 출력 ${st[k].tout.toLocaleString()} 토큰)`).join('\n');
   }
 
   function callGemini(prompt, plain) {
@@ -592,8 +650,7 @@
         const data = await callGemini(buildRevise(src.value.trim(), p, req, get('descLen')));
         const np = parsePersonas(data)[0];
         card.replaceWith(makeCard(np, i));
-        const u = data.usageMetadata || {};
-        setStatus(`수정 완료 · 입력 ${u.promptTokenCount || '?'} · 출력 ${u.candidatesTokenCount || '?'} 토큰`);
+        setStatus('수정 완료 · ' + costLine(data));
       } catch (e) {
         setStatus('실패: ' + (e && e.message ? e.message : e), true);
         rb.disabled = false;
@@ -737,8 +794,7 @@
         card.appendChild(b);
         $('nout').appendChild(card);
       });
-      const u = data.usageMetadata || {};
-      setStatus(`완료 · 입력 ${u.promptTokenCount || '?'} · 출력 ${u.candidatesTokenCount || '?'} 토큰`);
+      setStatus('완료 · ' + costLine(data));
     } catch (e) {
       setStatus('실패: ' + (e && e.message ? e.message : e), true);
     } finally {
@@ -774,8 +830,7 @@
       btns.appendChild(cb);
       card.appendChild(btns);
       $('hout').appendChild(card);
-      const u = data.usageMetadata || {};
-      setStatus(`완료 · 입력 ${u.promptTokenCount || '?'} · 출력 ${u.candidatesTokenCount || '?'} 토큰`);
+      setStatus('완료 · ' + costLine(data));
     } catch (e) {
       setStatus('실패: ' + (e && e.message ? e.message : e), true);
     } finally {
@@ -794,8 +849,7 @@
     try {
       const data = await callGemini(buildPrompt(info, want.value.trim(), get('count'), get('descLen')));
       render(parsePersonas(data));
-      const u = data.usageMetadata || {};
-      setStatus(`완료 · 입력 ${u.promptTokenCount || '?'} · 출력 ${u.candidatesTokenCount || '?'} 토큰`);
+      setStatus('완료 · ' + costLine(data));
     } catch (e) {
       setStatus('실패: ' + (e && e.message ? e.message : e), true);
     } finally {
