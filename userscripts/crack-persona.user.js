@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      1.8.0
+// @version      2.0.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -99,6 +99,13 @@
   .card .v { white-space: pre-wrap; }
   .card .desc { background: #1e1e21; border-radius: 10px; padding: 10px; white-space: pre-wrap; margin-top: 4px; }
   .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .tabs { display: flex; gap: 6px; }
+  .tab { background: #2a2a2e !important; color: #aaa !important; border: 1px solid #444 !important; border-radius: 10px; padding: 6px 10px !important; font-size: 15px !important; }
+  .tab.on { background: #f2f2f2 !important; color: #111 !important; }
+  .modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .modes button { padding: 8px 10px; border-radius: 10px; border: 1px solid #555; background: #2a2a2e; color: #ddd; font-size: 13px; }
+  .modes button.on { background: #f3c77a; color: #111; border-color: #f3c77a; }
+  #hout { margin-top: 12px; }
   .rev { margin-top: 10px; }
   .rev textarea { font-size: 14px; }
   .btns button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid #555; background: #333; color: #eee; font-size: 14px; }
@@ -106,7 +113,7 @@
 <button id="fab" title="페르소나 추천">🎭</button>
 <div id="ov" hidden>
   <div id="panel">
-    <header><b>🎭 페르소나 추천</b><span><button id="gear" title="설정">⚙</button><button id="close" title="닫기">✕</button></span></header>
+    <header><span class="tabs"><button id="t-per" class="tab on">🎭 페르소나</button><button id="t-help" class="tab">☕ 상담</button></span><span><button id="gear" title="설정">⚙</button><button id="close" title="닫기">✕</button></span></header>
     <section id="settings" hidden>
       <label>Gemini API Key</label>
       <input id="key" type="password" placeholder="AIza..." autocomplete="off">
@@ -125,11 +132,24 @@
     </section>
     <label>캐릭터·스토리 정보 <button id="grab" class="mini">화면에서 다시 가져오기</button></label>
     <textarea id="src" rows="7" placeholder="캐릭터 소개 화면에서 열면 자동으로 채워져요. 원하는 부분만 길게 눌러 선택한 뒤 열어도 돼요."></textarea>
+    <div id="p-per">
     <label>내 페르소나 초안 (키워드로 대충)</label>
     <textarea id="want" rows="3" placeholder="예: 긴 흑발에 금안, 작고 말랑한 체구, 사랑스러운 성격, 25살. 할 말 다 함, 겁 없음"></textarea>
     <button id="go" class="primary">디테일 살리기</button>
-    <div id="status"></div>
     <div id="out"></div>
+    </div>
+    <div id="p-help" hidden>
+      <label>뭐가 문제야?</label>
+      <div class="modes" id="modes"></div>
+      <label id="hin-l">붙여넣기</label>
+      <textarea id="hin" rows="7"></textarea>
+ <div class="row"><label>목표 글자 수 (유노 무료칸 500)<input id="hlen" type="number" min="100" max="2000" value="500"></label></div>
+      <label>추가 요청 (선택)</label>
+      <textarea id="hq" rows="2" placeholder="예: 1000자 안으로, 관계 설정은 꼭 남겨줘"></textarea>
+      <button id="hgo" class="primary">물어보기</button>
+      <div id="hout"></div>
+    </div>
+    <div id="status"></div>
   </div>
 </div>`;
 
@@ -435,7 +455,7 @@
     ].join('\n');
   }
 
-  function callGemini(prompt) {
+  function callGemini(prompt, plain) {
     return new Promise((resolve, reject) => {
       const model = get('model') || DEF.model;
       GM_xmlhttpRequest({
@@ -444,7 +464,7 @@
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': get('apiKey') },
         data: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 1.0, responseMimeType: 'application/json' },
+          generationConfig: plain ? { temperature: 0.8 } : { temperature: 1.0, responseMimeType: 'application/json' },
         }),
         timeout: 120000,
         onload: (r) => {
@@ -550,6 +570,86 @@
     card.appendChild(rev);
     return card;
   }
+
+  // ---- 상담 탭 ----
+  const COMP = '압축 규칙: 조사·서술어 삭제하고 명사 나열, 띄어쓰기 대신 _ · / + → 기호로 연결, 자주 쓰는 말은 한자로 치환(時·有·無·禁·過去·現·初見·祕·執着 등), 같은 주어는 [이름:...] 대괄호 하나로 묶기, 대화 프로필에 들어갈 외모·나이 같은 기본 정보와 중복 지시는 삭제. 의미는 빠짐없이 유지.';
+  const MODES = {
+    unote: { t: '유노 꽉 참', hint: '지금 유저노트 전체를 붙여넣어요.', ctx: false,
+      p: (n) => `아래 크랙 유저노트를 공백 포함 ${n}자 이내로 압축해. ${COMP} 신분·관계·비밀·핵심 사건·물증, 오래 안 나오는 인물과의 관계는 꼭 남길 것. 압축본만 출력하고, 맨 끝에 [글자 수: N자] 와 [대화 프로필로 옮길 것: ...] 한 줄씩.` },
+    guide: { t: '보조 지침 만들기', hint: '상대 캐릭터 성격을 짧게 적어요. 예: 냉혹한 황제, 다정 금지', ctx: true,
+      p: (n) => `크랙 유저노트에 넣을 "RP 보조 지침"을 공백 포함 ${Math.min(n, 350)}자 이내로 써줘. 포함: 캐릭터=공동창작자+배우(assistant 말투 금지), 유저 대기 없이 능동 전개, 1응답 1진전, 설정 단어 그대로 읊기 금지(감각·행동으로), 대사 존재감, 최근 응답 표현 반복 금지, 유저 행동·대사·감정 대필 금지. 캐릭터가 차갑거나 악역이면 다정해지게 만드는 항목은 넣지 말 것. 성적·폭력 수위나 동의 관련 규칙은 넣지 말 것. ${COMP} 상대 캐릭터 이름을 직접 쓰고, 지침만 출력.` },
+    drift: { t: '캐붕 남', hint: '캐붕 난 최근 답변 몇 개를 붙여넣어요.', ctx: true,
+      p: () => '아래 작품 정보와 최근 답변을 보고, 캐릭터가 원래 설정에서 어긋난 지점을 2~4개 짚어줘(어디가, 왜). 그다음 유저노트에 넣을 교정 문구를 150자 이내로 제안해. 특정 행동이나 감정을 나열하지 말고 원칙형으로 써서 고착되지 않게 할 것. 형식: [어긋난 점] 목록 → [유노용 문구] 한 덩어리.' },
+    repeat: { t: '같은 말 반복', hint: '최근 답변 몇 개를 붙여넣어요.', ctx: false,
+      p: () => '아래 답변들에서 반복되는 표현, 말버릇, 문장 패턴, 전개 패턴을 찾아 목록으로 짚어줘. 그다음 유저노트에 넣을 반복 방지 문구를 120자 이내로 제안해. 금지어 나열보다 원칙형으로. 형식: [반복 패턴] 목록 → [유노용 문구].' },
+    godmod: { t: '내 행동 대필', hint: 'AI가 내 행동·대사를 대신 쓴 답변을 붙여넣어요.', ctx: false,
+      p: () => '아래 답변에서 AI가 유저 캐릭터의 행동·대사·감정을 대신 쓴 부분을 짚어줘. 그다음 이를 막는 유저노트 문구를 100자 이내로 제안해. 형식: [대필된 부분] → [유노용 문구].' },
+    aiish: { t: 'AI처럼 굶', hint: 'AI 같다고 느낀 답변을 붙여넣어요.', ctx: true,
+      p: () => '아래 답변에서 AI 티가 나는 부분(설명조, 과한 배려, 상담사 말투, 정리하는 말투, 갑자기 착해짐 등)을 짚고, 캐릭터답게 몰입을 유지하도록 유저노트 문구를 120자 이내로 제안해. 형식: [AI 티 나는 부분] → [유노용 문구].' },
+    compress: { t: '프롬 압축(제작자)', hint: '캐릭터 프롬프트나 설정을 붙여넣어요.', ctx: false,
+      p: () => '아래는 크랙 캐릭터 프롬프트(설정)야. 의미와 캐릭터성을 유지하면서 분량을 원본의 30~50%로 줄여 다시 써줘. 중복 제거, 키워드화, 문장 축약, 예시는 대표 1개만. 결과물만 출력하고 맨 끝에 [원본 대비 약 N%] 한 줄.' },
+    idea: { t: '아이디어(제작자)', hint: '장르·키워드를 적어요. 예: 동양풍, 폐위된 황후, 복수', ctx: false,
+      p: () => '아래 키워드로 크랙 스토리 아이디어 3개를 서로 다른 방향으로 짜줘. 각각: 제목, 한 줄 소개, 세계관 핵심, 주요 인물 2~3명(한 줄씩), 첫 장면 훅. 성인 수위 묘사는 넣지 말 것.' },
+    free: { t: '자유 질문', hint: '물어볼 내용을 적어요.', ctx: true,
+      p: () => '너는 크랙(AI 캐릭터 채팅) 플레이와 제작을 잘 아는 상담사야. 아래 질문에 실용적으로, 바로 쓸 수 있는 문구나 방법 위주로 짧게 답해.' },
+  };
+  let mode = 'unote';
+  const modesEl = $('modes');
+  Object.keys(MODES).forEach((k) => {
+    const b = el('button', null, MODES[k].t);
+    b.dataset.k = k;
+    b.addEventListener('click', () => setMode(k));
+    modesEl.appendChild(b);
+  });
+  function setMode(k) {
+    mode = k;
+    modesEl.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
+    $('hin').placeholder = MODES[k].hint;
+  }
+  setMode('unote');
+  function showTab(which) {
+    $('t-per').classList.toggle('on', which === 'per');
+    $('t-help').classList.toggle('on', which === 'help');
+    $('p-per').hidden = which !== 'per';
+    $('p-help').hidden = which !== 'help';
+    setStatus('');
+  }
+  $('t-per').addEventListener('click', () => showTab('per'));
+  $('t-help').addEventListener('click', () => showTab('help'));
+  $('hgo').addEventListener('click', async () => {
+    if (!get('apiKey')) { $('settings').hidden = false; return setStatus('⚙ 설정에 API 키를 먼저 넣어 주세요.', true); }
+    const input = $('hin').value.trim();
+    if (!input) return setStatus('붙여넣을 내용을 넣어 주세요.', true);
+    const m = MODES[mode];
+    const parts = [m.p(parseInt($('hlen').value, 10) || 500), ''];
+    const extra = $('hq').value.trim();
+    if (extra) parts.push('[추가 요청]', extra, '');
+    if (m.ctx && src.value.trim()) parts.push('[작품 정보]', src.value.trim().slice(0, 6000), '');
+    parts.push('[붙여넣은 내용]', input);
+    $('hgo').disabled = true;
+    $('hout').innerHTML = '';
+    setStatus('생각하는 중… 화면을 켜 두세요.');
+    try {
+      const data = await callGemini(parts.join('\n'), true);
+      const ps = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      const text = ps.map((x) => x.text || '').join('').trim();
+      if (!text) throw new Error('답이 비어 있어요. 다시 눌러 주세요.');
+      const card = el('div', 'card');
+      card.appendChild(el('div', 'desc', text));
+      const btns = el('div', 'btns');
+      const cb = el('button', null, '전체 복사');
+      cb.addEventListener('click', () => copy(text, cb));
+      btns.appendChild(cb);
+      card.appendChild(btns);
+      $('hout').appendChild(card);
+      const u = data.usageMetadata || {};
+      setStatus(`완료 · 입력 ${u.promptTokenCount || '?'} · 출력 ${u.candidatesTokenCount || '?'} 토큰`);
+    } catch (e) {
+      setStatus('실패: ' + (e && e.message ? e.message : e), true);
+    } finally {
+      $('hgo').disabled = false;
+    }
+  });
 
   go.addEventListener('click', async () => {
     if (!get('apiKey')) { $('settings').hidden = false; return setStatus('⚙ 설정에 API 키를 먼저 넣어 주세요.', true); }
