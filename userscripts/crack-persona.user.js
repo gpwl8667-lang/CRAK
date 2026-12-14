@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.0.0
+// @version      2.1.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -113,7 +113,7 @@
 <button id="fab" title="페르소나 추천">🎭</button>
 <div id="ov" hidden>
   <div id="panel">
-    <header><span class="tabs"><button id="t-per" class="tab on">🎭 페르소나</button><button id="t-help" class="tab">☕ 상담</button></span><span><button id="gear" title="설정">⚙</button><button id="close" title="닫기">✕</button></span></header>
+    <header><span class="tabs"><button id="t-per" class="tab on">🎭 페르소나</button><button id="t-help" class="tab">☕ 상담</button><button id="t-next" class="tab">✍️ 추천</button></span><span><button id="gear" title="설정">⚙</button><button id="close" title="닫기">✕</button></span></header>
     <section id="settings" hidden>
       <label>Gemini API Key</label>
       <input id="key" type="password" placeholder="AIza..." autocomplete="off">
@@ -148,6 +148,18 @@
       <textarea id="hq" rows="2" placeholder="예: 1000자 안으로, 관계 설정은 꼭 남겨줘"></textarea>
       <button id="hgo" class="primary">물어보기</button>
       <div id="hout"></div>
+    </div>
+    <div id="p-next" hidden>
+      <div class="row">
+        <label>내 캐릭터 이름<input id="nme" placeholder="예: 리리"></label>
+      </div>
+      <label>원하는 느낌 (선택)</label>
+      <textarea id="nwant" rows="2" placeholder="예: 도발적으로, 상대를 시험해보고 싶음 / 분위기 반전"></textarea>
+      <div class="btns">
+        <button id="ngo1">💬 내 대사·행동 추천</button>
+        <button id="ngo2">🧭 전개 방향 추천</button>
+      </div>
+      <div id="nout"></div>
     </div>
     <div id="status"></div>
   </div>
@@ -610,12 +622,109 @@
   function showTab(which) {
     $('t-per').classList.toggle('on', which === 'per');
     $('t-help').classList.toggle('on', which === 'help');
+    $('t-next').classList.toggle('on', which === 'next');
     $('p-per').hidden = which !== 'per';
     $('p-help').hidden = which !== 'help';
+    $('p-next').hidden = which !== 'next';
+    if (which === 'next') $('nme').value = get('me') || '';
     setStatus('');
   }
   $('t-per').addEventListener('click', () => showTab('per'));
   $('t-help').addEventListener('click', () => showTab('help'));
+  $('t-next').addEventListener('click', () => showTab('next'));
+
+  // ---- 다음 턴 / 전개 추천 ----
+  function recentChat() {
+    const main = document.querySelector('main') || document.body;
+    const t = cleanText(main.innerText);
+    return t.slice(-6000);
+  }
+  function findInput() {
+    const list = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]'))
+      .filter((e) => !e.closest('#crp-host'))
+      .map((e) => ({ e, r: e.getBoundingClientRect() }))
+      .filter((x) => x.r.width > 0 && x.r.height > 0)
+      .sort((a, b) => b.r.top - a.r.top);
+    return list.length ? list[0].e : null;
+  }
+  function putInput(text) {
+    const ta = findInput();
+    if (!ta) return false;
+    if (ta.isContentEditable) {
+      ta.focus();
+      ta.textContent = text;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+    try {
+      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+      desc.set.call(ta, text);
+    } catch (e) { ta.value = text; }
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
+    ta.focus();
+    return true;
+  }
+  function buildNext(kind) {
+    const me = $('nme').value.trim() || '유저 캐릭터';
+    const want = $('nwant').value.trim();
+    const story = (findSavedDetail() || {}).text || '';
+    const common = [
+      `유저가 연기하는 캐릭터 이름: ${me}`,
+      '아래 [최근 대화]는 크랙 채팅 화면에서 가져온 글이라 유저와 상대 캐릭터의 메시지, 상황창(INFO)이 섞여 있어. 흐름을 파악해서 써.',
+      '세계관, 시대, 말투, 지금까지 쌓인 관계와 어긋나지 않게 할 것. 노골적인 성적 묘사는 쓰지 말고 필요하면 암시로만.',
+      want ? `[원하는 느낌] ${want}` : '',
+    ];
+    const task = kind === 'line' ? [
+      `${me}가 다음 턴에 보낼 입력 3개를 서로 다른 방향(예: 다가가기, 밀어내기, 화제 돌리기)으로 써줘.`,
+      `각 text는 크랙 입력창에 그대로 보낼 글. ${me}의 행동 묘사와 대사를 섞어 150~400자. 최근 대화에서 유저가 쓰던 인칭과 문체를 따라 할 것.`,
+      '상대 캐릭터의 대사나 반응은 쓰지 말 것.',
+      'JSON으로만: {"options":[{"title":"두세 단어 방향","text":"입력 글"}]}',
+    ] : [
+      '지금 흐름에서 이야기를 재밌게 틀 수 있는 전개 방향 3개를 서로 확실히 다르게 제안해줘(예: 새 인물 등장, 비밀 노출, 장소 이동, 시간 점프, 관계 시험).',
+      `각 항목: title(짧게), desc(어떤 전개고 왜 재밌는지 2문장), text(그 방향으로 유도하는 ${me}의 다음 입력, 150~300자, 상대 캐릭터 대사 없이).`,
+      'JSON으로만: {"options":[{"title":"","desc":"","text":""}]}',
+    ];
+    return [...common, '', ...task, '', story ? '[작품 정보]\n' + story.slice(0, 3000) + '\n' : '', '[최근 대화]', recentChat()].join('\n');
+  }
+  async function runNext(kind, btn) {
+    if (!get('apiKey')) { $('settings').hidden = false; return setStatus('⚙ 설정에 API 키를 먼저 넣어 주세요.', true); }
+    set('me', $('nme').value.trim());
+    btn.disabled = true;
+    $('nout').innerHTML = '';
+    setStatus('최근 대화를 읽는 중… 화면을 켜 두세요.');
+    try {
+      const data = await callGemini(buildNext(kind));
+      const ps = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      let text = ps.map((x) => x.text || '').join('').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+      const opts = (JSON.parse(text).options) || [];
+      if (!opts.length) throw new Error('추천이 비어 있어요. 다시 눌러 주세요.');
+      opts.forEach((o) => {
+        const card = el('div', 'card');
+        card.appendChild(el('h3', null, o.title || ''));
+        if (o.desc) card.appendChild(el('div', 'concept', o.desc));
+        card.appendChild(el('div', 'desc', o.text || ''));
+        const b = el('div', 'btns');
+        const b1 = el('button', null, '입력창에 넣기');
+        const b2 = el('button', null, '복사');
+        b1.addEventListener('click', () => {
+          if (putInput(o.text || '')) { ov.hidden = true; } else { copy(o.text || '', b1); setStatus('입력창을 못 찾아서 복사해뒀어요. 붙여넣어 주세요.'); }
+        });
+        b2.addEventListener('click', () => copy(o.text || '', b2));
+        b.appendChild(b1); b.appendChild(b2);
+        card.appendChild(b);
+        $('nout').appendChild(card);
+      });
+      const u = data.usageMetadata || {};
+      setStatus(`완료 · 입력 ${u.promptTokenCount || '?'} · 출력 ${u.candidatesTokenCount || '?'} 토큰`);
+    } catch (e) {
+      setStatus('실패: ' + (e && e.message ? e.message : e), true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  $('ngo1').addEventListener('click', () => runNext('line', $('ngo1')));
+  $('ngo2').addEventListener('click', () => runNext('dir', $('ngo2')));
   $('hgo').addEventListener('click', async () => {
     if (!get('apiKey')) { $('settings').hidden = false; return setStatus('⚙ 설정에 API 키를 먼저 넣어 주세요.', true); }
     const input = $('hin').value.trim();
