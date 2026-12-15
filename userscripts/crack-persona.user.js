@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.6.0
+// @version      2.7.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -713,33 +713,42 @@
   $('t-next').addEventListener('click', () => showTab('next'));
 
   // ---- 다음 턴 / 전개 추천 ----
-  // 채팅 메시지가 들어 있는 스크롤 영역을 찾아서 그 안의 글만 읽음
-  function chatContainer() {
-    let best = null, bestLen = 0;
-    document.querySelectorAll('main, section, div, ul, ol').forEach((el) => {
-      if (el.closest('#crp-host, nav, aside, header, footer, [role="dialog"]')) return;
-      const r = el.getBoundingClientRect();
-      if (r.height < window.innerHeight * 0.4 || r.width < window.innerWidth * 0.6) return;
-      const cs = getComputedStyle(el);
-      if (!/(auto|scroll)/.test(cs.overflowY) || el.scrollHeight <= el.clientHeight + 50) return;
-      const len = (el.innerText || '').length;
-      if (len > bestLen) { bestLen = len; best = el; }
-    });
-    return best;
-  }
+  // 화면 글을 순서대로 모으되, 고정된 메뉴·입력창·숨긴 사이드 메뉴·이 확프 창은 뺌
   function recentChat() {
-    const box = chatContainer();
-    let t;
-    if (box) {
-      t = box.innerText || '';
-    } else {
-      t = (document.querySelector('main') || document.body).innerText || '';
-      document.querySelectorAll('nav, aside, header, footer, [role="dialog"]').forEach((x) => {
-        const xt = (x.innerText || '').trim();
-        if (xt.length > 20) t = t.split(xt).join('');
-      });
+    const cache = new WeakMap();
+    const okEl = (el) => {
+      if (!el || el === document.body || el === document.documentElement) return true;
+      if (cache.has(el)) return cache.get(el);
+      let v = true;
+      const tag = el.tagName ? el.tagName.toLowerCase() : '';
+      if (el.id === 'crp-host' || tag === 'nav' || tag === 'aside' || tag === 'textarea' || tag === 'button' ||
+          tag === 'script' || tag === 'style' || (el.getAttribute && el.getAttribute('role') === 'dialog')) {
+        v = false;
+      } else {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed' || cs.position === 'sticky') v = false;
+        else {
+          const r = el.getBoundingClientRect();
+          if (r.right < 0 || r.left > window.innerWidth) v = false;
+        }
+      }
+      if (v) v = okEl(el.parentElement);
+      cache.set(el, v);
+      return v;
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    let lastParent = null, n;
+    while ((n = walker.nextNode())) {
+      const t = n.nodeValue;
+      if (!t || !t.trim()) continue;
+      const par = n.parentElement;
+      if (!okEl(par)) continue;
+      const block = par.closest('p, li, div, section, article, blockquote, pre, h1, h2, h3, h4') || par;
+      parts.push((block !== lastParent ? '\n' : '') + t);
+      lastParent = block;
     }
-    return cleanText(t).slice(-6000);
+    return cleanText(parts.join('')).slice(-6000);
   }
   function findInput() {
     const list = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]'))
