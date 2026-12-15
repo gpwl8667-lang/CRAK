@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 페르소나 추천
 // @namespace    hyeji.crack.persona
-// @version      2.7.0
+// @version      2.8.0
 // @description  크랙 캐릭터·스토리 정보를 읽어 Gemini로 어울리는 유저 페르소나를 추천해 줌
 // @match        https://crack.wrtn.ai/*
 // @grant        GM_xmlhttpRequest
@@ -737,18 +737,24 @@
       return v;
     };
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    const parts = [];
-    let lastParent = null, n;
+    const blocks = [];
+    let cur = null, n, seq = 0;
     while ((n = walker.nextNode())) {
       const t = n.nodeValue;
       if (!t || !t.trim()) continue;
       const par = n.parentElement;
       if (!okEl(par)) continue;
       const block = par.closest('p, li, div, section, article, blockquote, pre, h1, h2, h3, h4') || par;
-      parts.push((block !== lastParent ? '\n' : '') + t);
-      lastParent = block;
+      if (!cur || cur.el !== block) {
+        const r = block.getBoundingClientRect();
+        cur = { el: block, top: r.top + window.scrollY, seq: seq++, text: '' };
+        blocks.push(cur);
+      }
+      cur.text += t;
     }
-    return cleanText(parts.join('')).slice(-6000);
+    // 화면에 보이는 위치(위→아래) 순서로 정렬: 최신 메시지가 HTML 앞쪽에 있는 화면도 바르게 읽힘
+    blocks.sort((x, y) => (x.top - y.top) || (x.seq - y.seq));
+    return cleanText(blocks.map((x) => x.text).join('\n')).slice(-6000);
   }
   function findInput() {
     const list = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]'))
