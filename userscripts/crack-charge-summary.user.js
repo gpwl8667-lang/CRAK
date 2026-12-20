@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 충전 내역 합계
 // @namespace    https://github.com/gpwl8667-lang/CRAK
-// @version      1.0.0
+// @version      1.0.1
 // @description  크래커 구매내역을 모아서 이번 달·월별·누적 충전 크래커와 금액 합계를 보여줌
 // @match        https://crack.wrtn.ai/*
 // @grant        none
@@ -117,7 +117,7 @@
   // ---------- 화면 ----------
   const css = document.createElement('style');
   css.textContent = `
-  #crk-chg-btn{position:fixed;right:14px;bottom:90px;z-index:999999;width:48px;height:48px;border-radius:50%;
+  #crk-chg-btn{position:fixed;right:14px;bottom:160px;z-index:999999;width:48px;height:48px;border-radius:50%;
     border:none;background:#ff4432;color:#fff;font-size:22px;box-shadow:0 4px 12px rgba(0,0,0,.4);display:none}
   #crk-chg-panel{position:fixed;inset:8% 4% auto 4%;max-height:84%;z-index:1000000;background:#1c1c1e;color:#eee;
     border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;flex-direction:column;font-size:14px;
@@ -235,6 +235,10 @@
 
   // 크랙은 페이지 이동 없이 화면이 바뀌어서 주소를 계속 확인
   setInterval(() => {
+    // 크랙이 화면을 다시 그리면서 버튼을 지우면 다시 붙임
+    if (!document.head.contains(css)) document.head.appendChild(css);
+    if (!document.body.contains(btn)) document.body.appendChild(btn);
+    if (!document.body.contains(panel)) document.body.appendChild(panel);
     const on = location.pathname.startsWith('/cracker/history');
     btn.style.display = on ? 'block' : 'none';
     if (!on) panel.style.display = 'none';
